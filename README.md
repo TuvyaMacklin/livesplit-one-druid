@@ -41,14 +41,20 @@ cargo run --release
 
 The timer joins all Spaces and can stay above another application's fullscreen
 window, including Silksong. Its existing always-on-top setting remains enabled.
-This applies to the timer window; editor windows keep their existing behavior.
+Only the timer window receives the all-Spaces flags. On macOS the process runs
+as an accessory application, so it has no running Dock icon or application menu
+bar. Use the timer's right-click menu for its controls and Exit command.
+Overlay initialization runs once on the first animation frame, after Druid has
+selected its launch activation policy.
 
 Run `cargo run -- --version` to identify the source revision of a build. A
 `-dirty` suffix means the executable includes uncommitted changes.
 
 Before marking an overlay build ready on macOS:
 
-- Build with `cargo build --locked` and check `target/debug/livesplit-one --version`.
+- Build with `cargo build --release --locked` and check `target/release/livesplit-one --version`.
+- Test the packaged app launched from Applications, as well as any standalone
+  executable; passing the standalone test alone is insufficient.
 - Launch a separate timer with disposable splits and no autosplitter; leave any
   existing attempt untouched.
 - Focus fullscreen Silksong and verify the timer stays visible above the game.
@@ -59,7 +65,7 @@ Before marking an overlay build ready on macOS:
 Notes are not part of this change; showing, hiding, and moving notes will need
 another overlay regression check when the notes panel is added.
 
-Validation on December 1, 2026 (Apple Silicon, macOS 26.6):
+Initial standalone validation on December 1, 2026 (Apple Silicon, macOS 26.6.2):
 
 - `cargo build --locked -j 2` and `cargo fmt --check` passed.
 - `cargo test --locked -j 2` passed; the current timer crate contains zero tests.
@@ -74,6 +80,18 @@ Validation on December 1, 2026 (Apple Silicon, macOS 26.6):
 A direct launch from Codex failed at the existing global-hotkey initialization
 (`CouldntCreateEventTap`), before opening a window. The user launched the test
 from Terminal with `sudo`. This overlay change does not fix that startup issue.
+
+Packaged-app follow-up on December 1, 2026:
+
+- The original installed release stayed above desktop windows but disappeared
+  in fullscreen Silksong and Safari, despite having the correct window flags
+  (`262401`) and floating level (`3`).
+- The candidate changes the application to accessory mode after Druid's startup.
+  The installed app's log confirms activation policy `1`, window flags `262401`,
+  and floating level `3`; the user confirmed fullscreen behavior now looks correct.
+- `cargo build --release --locked -j 2` and formatting checks passed for the fix.
+- Moving/resizing, editor behavior in accessory mode, and other platforms remain
+  unverified. Notes are still not implemented in this fork.
 
 ## Configuration
 

@@ -37,6 +37,8 @@ struct WithMenu<T> {
     inner: T,
     intent: Intent,
     intent_path: Option<Arc<Path>>,
+    #[cfg(target_os = "macos")]
+    overlay_initialized: bool,
 }
 
 impl<T> WithMenu<T> {
@@ -59,6 +61,8 @@ impl<T> WithMenu<T> {
             inner,
             intent: Intent::NONE,
             intent_path: None,
+            #[cfg(target_os = "macos")]
+            overlay_initialized: false,
         }
     }
 }
@@ -128,27 +132,52 @@ const CONTEXT_MENU_EDIT_SERVER: Selector = Selector::new("context-menu-edit-serv
 impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event, data: &mut MainState, env: &Env) {
         match event {
-            #[cfg(target_os = "macos")]
-            Event::WindowConnected => {
-                use druid::{HasRawWindowHandle, RawWindowHandle};
-                use objc2_app_kit::{NSView, NSWindowCollectionBehavior};
-
-                if let RawWindowHandle::AppKit(handle) = ctx.window().raw_window_handle() {
-                    // Druid owns this live view; WindowConnected runs on the main thread.
-                    let view = unsafe { &*handle.ns_view.cast::<NSView>() };
-                    if let Some(window) = view.window() {
-                        let behavior = window.collectionBehavior()
-                            | NSWindowCollectionBehavior::CanJoinAllSpaces
-                            | NSWindowCollectionBehavior::FullScreenAuxiliary
-                            | NSWindowCollectionBehavior::CanJoinAllApplications;
-                        window.setCollectionBehavior(behavior);
-                        debug_assert_eq!(window.collectionBehavior(), behavior);
-                    }
-                }
-            }
             Event::AnimFrame(_) => {
                 ctx.request_anim_frame();
                 ctx.request_paint();
+                #[cfg(target_os = "macos")]
+                if !self.overlay_initialized {
+                    use druid::{HasRawWindowHandle, RawWindowHandle};
+                    use objc2::MainThreadMarker;
+                    use objc2_app_kit::{
+                        NSApplication, NSApplicationActivationPolicy, NSView,
+                        NSWindowCollectionBehavior,
+                    };
+
+                    if let RawWindowHandle::AppKit(handle) = ctx.window().raw_window_handle() {
+                        // Druid owns this live view; animation events run on the main thread.
+                        let view = unsafe { &*handle.ns_view.cast::<NSView>() };
+                        if let Some(window) = view.window() {
+                            let app = NSApplication::sharedApplication(
+                                MainThreadMarker::new().expect("Animation runs on the main thread"),
+                            );
+                            // Druid selects Regular during launch; wait until the event loop has started.
+                            let accessory =
+                                app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+                            if !accessory {
+                                eprintln!("Could not enable macOS overlay application mode");
+                            }
+                            let behavior = window.collectionBehavior()
+                                | NSWindowCollectionBehavior::CanJoinAllSpaces
+                                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                                | NSWindowCollectionBehavior::CanJoinAllApplications;
+                            window.setCollectionBehavior(behavior);
+                            eprintln!(
+                                "macOS overlay: policy={:?}, behavior={:?}, level={}",
+                                app.activationPolicy(),
+                                window.collectionBehavior(),
+                                window.level()
+                            );
+                            debug_assert_eq!(window.collectionBehavior(), behavior);
+                            debug_assert!(
+                                !accessory
+                                    || app.activationPolicy()
+                                        == NSApplicationActivationPolicy::Accessory
+                            );
+                            self.overlay_initialized = true;
+                        }
+                    }
+                }
             }
             Event::Wheel(event) => {
                 if event.wheel_delta.y > 0.0 {
