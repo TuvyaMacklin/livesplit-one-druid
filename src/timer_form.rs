@@ -37,6 +37,7 @@ struct WithMenu<T> {
     inner: T,
     intent: Intent,
     intent_path: Option<Arc<Path>>,
+    close_after_attempt_save: bool,
     #[cfg(target_os = "macos")]
     overlay_initialized: bool,
 }
@@ -61,6 +62,7 @@ impl<T> WithMenu<T> {
             inner,
             intent: Intent::NONE,
             intent_path: None,
+            close_after_attempt_save: false,
             #[cfg(target_os = "macos")]
             overlay_initialized: false,
         }
@@ -129,12 +131,45 @@ const CONTEXT_MENU_EDIT_AUTOSPLITTER_SETTINGS: Selector =
     Selector::new("context-menu-edit-autosplitter-settings");
 const CONTEXT_MENU_EDIT_SERVER: Selector = Selector::new("context-menu-edit-server");
 
+const SAVE_ATTEMPT: Selector = Selector::new("save-attempt");
+const SAVE_ATTEMPT_AS: Selector = Selector::new("save-attempt-as");
+const ATTEMPT_SAVED_AS: Selector<FileInfo> = Selector::new("attempt-saved-as");
+const ATTEMPT_SAVE_CANCELLED: Selector = Selector::new("attempt-save-cancelled");
+const LOAD_ATTEMPT: Selector<FileInfo> = Selector::new("load-attempt");
+const REQUEST_EXIT: Selector = Selector::new("request-attempt-exit");
+const ATTEMPT_CLOSE_CHOICE: Selector<CloseChoice> = Selector::new("attempt-close-choice");
+
+#[derive(Clone, Copy)]
+enum CloseChoice {
+    Save,
+    Discard,
+    Cancel,
+}
+
+fn attempt_dialog(title: &str) -> FileDialogOptions {
+    FileDialogOptions::new()
+        .title(title)
+        .allowed_types(vec![FileSpec {
+            name: "LiveSplit Attempt",
+            extensions: &["lsattempt"],
+        }])
+}
+
 impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event, data: &mut MainState, env: &Env) {
         match event {
             Event::AnimFrame(_) => {
                 ctx.request_anim_frame();
                 ctx.request_paint();
+                #[cfg(feature = "auto-splitting")]
+                if data.resume_autosplitter
+                    && data.timer.read().unwrap().current_phase() == TimerPhase::Running
+                {
+                    if let Some(runtime) = std::rc::Rc::get_mut(&mut data.auto_splitter) {
+                        runtime.start_updates();
+                        data.resume_autosplitter = false;
+                    }
+                }
                 #[cfg(target_os = "macos")]
                 if !self.overlay_initialized {
                     use druid::{HasRawWindowHandle, RawWindowHandle};
@@ -178,6 +213,10 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         }
                     }
                 }
+            }
+            Event::WindowCloseRequested => {
+                ctx.set_handled();
+                ctx.submit_command(REQUEST_EXIT);
             }
             Event::Wheel(event) => {
                 if event.wheel_delta.y > 0.0 {
@@ -382,6 +421,30 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                                 MenuItem::new("Auto-splitter settings unavailable").enabled(false),
                             )
                             .separator()
+                            .entry(
+                                MenuItem::new("Save Attempt")
+                                    .enabled(matches!(
+                                        current_phase,
+                                        TimerPhase::Running | TimerPhase::Paused
+                                    ))
+                                    .command(SAVE_ATTEMPT),
+                            )
+                            .entry(
+                                MenuItem::new("Save Attempt As…")
+                                    .enabled(matches!(
+                                        current_phase,
+                                        TimerPhase::Running | TimerPhase::Paused
+                                    ))
+                                    .command(SAVE_ATTEMPT_AS),
+                            )
+                            .entry(
+                                MenuItem::new("Load Attempt…")
+                                    .enabled(current_phase == TimerPhase::NotRunning)
+                                    .command(commands::SHOW_OPEN_PANEL.with(
+                                        attempt_dialog("Load Attempt").accept_command(LOAD_ATTEMPT),
+                                    )),
+                            )
+                            .separator()
                             .entry(control_menu)
                             .entry(compare_against)
                             .separator()
@@ -392,22 +455,40 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                             .entry(MenuItem::new("Hotkeys").command(CONTEXT_MENU_EDIT_HOTKEYS))
                             .entry(MenuItem::new("Server").command(CONTEXT_MENU_EDIT_SERVER))
                             .separator()
-                            .entry(
-                                MenuItem::new("Exit").command(
-                                    CONTEXT_MENU_SET_INTENT.with(
-                                        Intent::RESET
-                                            .with(Intent::MAYBE_SAVE_SPLITS)
-                                            .with(Intent::MAYBE_SAVE_LAYOUT)
-                                            .with(Intent::EXIT),
-                                    ),
-                                ),
-                            ),
+                            .entry(MenuItem::new("Exit").command(REQUEST_EXIT)),
                         event.pos,
                     );
                 }
             }
             Event::Command(command) => {
-                if command.is(CONTEXT_MENU_EDIT_SPLITS) {
+                if command.is(REQUEST_EXIT) {
+                    self.request_exit(ctx, data);
+                } else if command.is(SAVE_ATTEMPT) || command.is(SAVE_ATTEMPT_AS) {
+                    self.save_attempt(ctx, data, command.is(SAVE_ATTEMPT_AS));
+                } else if let Some(file) = command.get(ATTEMPT_SAVED_AS) {
+                    let result = crate::checkpoint::save(data, file.path());
+                    if result.is_ok() && self.close_after_attempt_save {
+                        self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
+                    }
+                    self.close_after_attempt_save = false;
+                    or_show_error(result);
+                } else if command.is(ATTEMPT_SAVE_CANCELLED) {
+                    self.close_after_attempt_save = false;
+                    self.intent = Intent::NONE;
+                } else if let Some(file) = command.get(LOAD_ATTEMPT) {
+                    or_show_error(crate::checkpoint::load(data, file.path()));
+                } else if let Some(choice) = command.get(ATTEMPT_CLOSE_CHOICE) {
+                    match choice {
+                        CloseChoice::Save => {
+                            self.close_after_attempt_save = true;
+                            self.save_attempt(ctx, data, false);
+                        }
+                        CloseChoice::Discard => {
+                            self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT)
+                        }
+                        CloseChoice::Cancel => {}
+                    }
+                } else if command.is(CONTEXT_MENU_EDIT_SPLITS) {
                     let _ = HOTKEY_SYSTEM
                         .write()
                         .unwrap()
@@ -441,6 +522,9 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         &data.auto_splitter,
                         file_info.path().to_path_buf(),
                     );
+                    if result.is_ok() {
+                        data.attempt_path = None;
+                    }
                     or_show_error(result);
                 } else if let Some(file_info) = command.get(CONTEXT_MENU_SAVE_SPLITS_AS) {
                     let result = data.config.borrow_mut().save_splits_as(
@@ -682,6 +766,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         data.config
                             .borrow_mut()
                             .new_splits(&mut data.timer.write().unwrap());
+                        data.attempt_path = None;
                     }
 
                     if self.intent.contains(Intent::OPEN_SPLITS) {
@@ -809,6 +894,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         data.config
                             .borrow_mut()
                             .set_window_position(w.get_position().into());
+                        data.quit_approved = true;
                         ctx.submit_command(commands::QUIT_APP);
                         break;
                     }
@@ -914,6 +1000,92 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
 }
 
 impl<T: Widget<MainState>> WithMenu<T> {
+    fn save_attempt(&mut self, ctx: &mut EventCtx, data: &mut MainState, save_as: bool) {
+        let result = crate::checkpoint::pause(&mut data.timer.write().unwrap());
+        if let Err(error) = result {
+            self.close_after_attempt_save = false;
+            or_show_error(Err(error));
+            return;
+        }
+        if !save_as {
+            if let Some(path) = data.attempt_path.clone() {
+                let result = crate::checkpoint::save(data, &path);
+                if result.is_ok() && self.close_after_attempt_save {
+                    self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
+                }
+                self.close_after_attempt_save = false;
+                or_show_error(result);
+                return;
+            }
+        }
+        ctx.submit_command(
+            commands::SHOW_SAVE_PANEL.with(
+                attempt_dialog("Save Attempt As")
+                    .default_name(
+                        data.attempt_path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "Untitled.lsattempt".into()),
+                    )
+                    .accept_command(ATTEMPT_SAVED_AS)
+                    .cancel_command(ATTEMPT_SAVE_CANCELLED),
+            ),
+        );
+    }
+
+    fn request_exit(&mut self, ctx: &mut EventCtx, data: &mut MainState) {
+        if matches!(
+            data.timer.read().unwrap().current_phase(),
+            TimerPhase::Running | TimerPhase::Paused
+        ) {
+            if data.attempt_close_prompt.is_some() {
+                return;
+            }
+            if let Err(error) = crate::checkpoint::pause(&mut data.timer.write().unwrap()) {
+                or_show_error(Err(error));
+                return;
+            }
+            use druid::widget::{Button, Label};
+            let main = ctx.window_id();
+            let mut buttons = Flex::row();
+            for (label, choice) in [
+                ("Don't Save", CloseChoice::Discard),
+                ("Cancel", CloseChoice::Cancel),
+                ("Save", CloseChoice::Save),
+            ] {
+                buttons.add_child(
+                    Button::new(label)
+                        .on_click(move |ctx, _: &mut MainState, _| {
+                            ctx.submit_command(commands::CLOSE_WINDOW);
+                            ctx.submit_command(ATTEMPT_CLOSE_CHOICE.with(choice).to(main));
+                        })
+                        .padding(5.0),
+                );
+            }
+            let dialog = WindowDesc::new(
+                Flex::column()
+                    .with_child(
+                        Label::new("Save this unfinished attempt before quitting?").padding(10.0),
+                    )
+                    .with_child(Label::new("Your attempt is paused.").padding(5.0))
+                    .with_child(buttons)
+                    .padding(10.0),
+            )
+            .title("Save Attempt?")
+            .window_size((460.0, 160.0))
+            .resizable(false)
+            .set_level(WindowLevel::Modal(ctx.window().clone()));
+            data.attempt_close_prompt = Some(dialog.id);
+            ctx.new_window(dialog);
+        } else {
+            self.intent = Intent::RESET
+                .with(Intent::MAYBE_SAVE_SPLITS)
+                .with(Intent::MAYBE_SAVE_LAYOUT)
+                .with(Intent::EXIT);
+        }
+    }
+
     fn set_mouse_pass_through_while_running(&mut self, ctx: &mut EventCtx, data: &mut MainState) {
         let pass_while_running = data.config.borrow().get_mouse_pass_through_while_running();
         let timer = data.timer.read().unwrap();
@@ -942,7 +1114,8 @@ fn build_save_splits_as() -> druid::Command {
                     extensions: &["*.*"],
                 },
             ])
-            .accept_command(CONTEXT_MENU_SAVE_SPLITS_AS),
+            .accept_command(CONTEXT_MENU_SAVE_SPLITS_AS)
+            .cancel_command(ATTEMPT_SAVE_CANCELLED),
     )
 }
 
@@ -960,7 +1133,8 @@ fn build_save_layout_as() -> druid::Command {
                     extensions: &["*.*"],
                 },
             ])
-            .accept_command(CONTEXT_MENU_SAVE_LAYOUT_AS),
+            .accept_command(CONTEXT_MENU_SAVE_LAYOUT_AS)
+            .cancel_command(ATTEMPT_SAVE_CANCELLED),
     )
 }
 
@@ -1264,6 +1438,23 @@ pub fn root_widget() -> impl Widget<MainState> {
 struct WindowManagement;
 
 impl AppDelegate<MainState> for WindowManagement {
+    fn command(
+        &mut self,
+        ctx: &mut DelegateCtx,
+        _target: druid::Target,
+        command: &druid::Command,
+        data: &mut MainState,
+        _env: &Env,
+    ) -> druid::Handled {
+        if command.is(commands::QUIT_APP) && !data.quit_approved {
+            if let Some(window) = data.timer_window {
+                ctx.submit_command(REQUEST_EXIT.to(window));
+                return druid::Handled::Yes;
+            }
+        }
+        druid::Handled::No
+    }
+
     fn window_removed(
         &mut self,
         id: WindowId,
@@ -1271,6 +1462,10 @@ impl AppDelegate<MainState> for WindowManagement {
         _env: &Env,
         _ctx: &mut DelegateCtx,
     ) {
+        if data.attempt_close_prompt == Some(id) {
+            data.attempt_close_prompt = None;
+            return;
+        }
         if let Some(window) = &data.run_editor {
             if id == window.id {
                 if window.state.closed_with_ok {
@@ -1360,7 +1555,8 @@ impl AppDelegate<MainState> for WindowManagement {
     }
 }
 
-pub fn launch(state: MainState, window: WindowDesc<MainState>) {
+pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
+    state.timer_window = Some(window.id);
     AppLauncher::with_window(window)
         .configure_env(|env, _| {
             env.set(
@@ -1400,4 +1596,70 @@ fn message_dialog_confirm(_title: &str, _text: &str) -> native_dialog::Result<bo
     #[cfg(target_os = "macos")]
     return Ok(true);
     */
+}
+
+#[cfg(test)]
+mod attempt_ui_tests {
+    use super::*;
+    use druid::tests::harness::Harness;
+
+    // The harness has no native window for animation scheduling or painting.
+    struct HeadlessMenu(WithMenu<Flex<MainState>>);
+    impl Widget<MainState> for HeadlessMenu {
+        fn event(&mut self, ctx: &mut EventCtx, event: &Event, data: &mut MainState, env: &Env) {
+            self.0.event(ctx, event, data, env);
+        }
+        fn lifecycle(
+            &mut self,
+            ctx: &mut LifeCycleCtx,
+            event: &LifeCycle,
+            data: &MainState,
+            env: &Env,
+        ) {
+            self.0.inner.lifecycle(ctx, event, data, env);
+        }
+        fn layout(
+            &mut self,
+            ctx: &mut LayoutCtx,
+            bc: &BoxConstraints,
+            data: &MainState,
+            env: &Env,
+        ) -> Size {
+            self.0.inner.layout(ctx, bc, data, env)
+        }
+        fn update(&mut self, ctx: &mut UpdateCtx, old: &MainState, data: &MainState, env: &Env) {
+            self.0.inner.update(ctx, old, data, env);
+        }
+        fn paint(&mut self, _ctx: &mut druid::PaintCtx, _data: &MainState, _env: &Env) {}
+    }
+
+    #[test]
+    fn cancelled_save_clears_pending_quit_before_the_next_save() {
+        let mut data = crate::checkpoint::tests::state();
+        data.timer.write().unwrap().start().unwrap();
+        data.timer.write().unwrap().pause().unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "livesplit-cancelled-quit-{}.lsattempt",
+            std::process::id()
+        ));
+        data.attempt_path = Some(path.clone());
+        let mut widget = WithMenu::new(Flex::row());
+        widget.close_after_attempt_save = true;
+        widget.intent = Intent::EXIT;
+        Harness::create_simple(data, HeadlessMenu(widget), |h| {
+            h.send_initial_events();
+            h.submit_command(ATTEMPT_SAVE_CANCELLED);
+            h.submit_command(SAVE_ATTEMPT);
+            assert!(
+                !h.data().quit_approved,
+                "cancelling the dialog must prevent a later save from quitting"
+            );
+            assert_eq!(
+                h.data().timer.read().unwrap().current_phase(),
+                TimerPhase::Paused
+            );
+            assert!(path.is_file());
+        });
+        std::fs::remove_file(path).unwrap();
+    }
 }

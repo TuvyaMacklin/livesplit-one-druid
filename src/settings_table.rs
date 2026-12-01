@@ -18,6 +18,7 @@ use druid::{
 };
 use livesplit_core::{
     component::{
+        detailed_timer::IconDisplayMode,
         splits::{ColumnStartWith, ColumnUpdateTrigger, ColumnUpdateWith, SubsplitDisplayMode},
         timer::DeltaGradient,
     },
@@ -286,6 +287,7 @@ pub fn widget<T: ListIter<SettingsRow>>() -> impl Widget<T> {
                             Value::DeltaGradient(_) => Box::new(delta_gradient()),
                             Value::ColumnKind(_) => Box::new(column_kind()),
                             Value::SubsplitDisplayMode(_) => Box::new(subsplit_display_mode()),
+                            Value::IconDisplayMode(_) => Box::new(icon_display_mode()),
                         },
                     ),
                     1.0,
@@ -332,6 +334,25 @@ fn column_kind() -> impl Widget<SettingsRow> {
                         _ => return,
                     };
                 }
+            },
+        ))
+        .expand_width()
+}
+
+fn icon_display_mode() -> impl Widget<SettingsRow> {
+    combo_box::static_list(&["Hidden", "Both Rows", "First Row"])
+        .lens(Identity.map(
+            |row: &SettingsRow| match row.value {
+                Value::IconDisplayMode(IconDisplayMode::BothRows) => 1,
+                Value::IconDisplayMode(IconDisplayMode::FirstRow) => 2,
+                _ => 0,
+            },
+            |row: &mut SettingsRow, value: usize| {
+                row.value = Value::IconDisplayMode(match value {
+                    1 => IconDisplayMode::BothRows,
+                    2 => IconDisplayMode::FirstRow,
+                    _ => IconDisplayMode::Hidden,
+                });
             },
         ))
         .expand_width()

@@ -348,7 +348,7 @@ impl Config {
     }
 
     // Just directly construct the HotkeySystem from the config.
-    pub fn configure_hotkeys<E: event::CommandSink + Clone + Send + 'static>(
+    pub fn configure_hotkeys<E: event::CommandSink + Clone + Send + Sync + 'static>(
         &self,
         command_sink: E,
     ) -> HotkeySystem<E> {
@@ -410,7 +410,7 @@ impl Config {
         }
 
         #[cfg(feature = "auto-splitting")]
-        auto_splitter.reload(shared_timer.clone())?;
+        self.load_auto_splitter(auto_splitter, shared_timer.clone())?;
 
         Ok(())
     }
@@ -428,7 +428,7 @@ impl Config {
     ) -> Result<()> {
         if let Some(path) = &self.splits.current {
             #[cfg(feature = "auto-splitting")]
-            timer.run_auto_splitter_settings_map_store(runtime.settings_map().unwrap_or_default());
+            store_auto_splitter_settings(timer, runtime);
             let mut buf = String::new();
             save_timer(timer, &mut buf).context("Failed saving the splits.")?;
             fs::write(path, &buf)
@@ -452,7 +452,7 @@ impl Config {
         path: PathBuf,
     ) -> Result<()> {
         #[cfg(feature = "auto-splitting")]
-        timer.run_auto_splitter_settings_map_store(runtime.settings_map().unwrap_or_default());
+        store_auto_splitter_settings(timer, runtime);
         let mut buf = String::new();
         save_timer(timer, &mut buf).context("Failed saving the splits.")?;
         fs::write(&path, &buf).context(format!("Failed writing the splits file to {:?}.", path))?;
@@ -561,7 +561,7 @@ impl Config {
         #[cfg(feature = "auto-splitting")]
         runtime.unload()?;
         #[cfg(feature = "auto-splitting")]
-        runtime.load(path.into(), shared_timer.clone())?;
+        runtime.load_from_path(shared_timer.clone(), path.into())?;
         Ok(())
     }
 
@@ -636,12 +636,37 @@ impl Config {
         runtime: &livesplit_core::auto_splitting::Runtime<SharedTimer>,
         timer: SharedTimer,
     ) {
-        if let Some(auto_splitter) = &self.general.auto_splitter {
-            if let Err(e) = runtime.load(auto_splitter.clone(), timer) {
-                // TODO: Error chain
-                log::error!("Auto Splitter failed to load: {}", e);
+        if let Err(e) = self.load_auto_splitter(runtime, timer) {
+            log::error!("Auto Splitter failed to load: {}", e);
+        }
+    }
+
+    #[cfg(feature = "auto-splitting")]
+    fn load_auto_splitter(
+        &self,
+        runtime: &livesplit_core::auto_splitting::Runtime<SharedTimer>,
+        timer: SharedTimer,
+    ) -> Result<()> {
+        let has_path = timer
+            .read()
+            .unwrap()
+            .run()
+            .stored_auto_splitter_settings()?
+            .script_path()
+            .is_some_and(|p| !p.is_empty());
+        if !has_path {
+            if let Some(path) = &self.general.auto_splitter {
+                runtime.load_from_path(timer, path.clone())?;
+                return Ok(());
             }
         }
+        runtime.load(timer)?;
+        Ok(())
+    }
+
+    pub fn detach_splits(&mut self) {
+        self.splits.current = None;
+        self.splits.can_save = false;
     }
 
     pub fn get_server(&self) -> &Server {
@@ -693,4 +718,20 @@ fn validate_position(position: impl Into<druid::Point>) -> Option<druid::Point> 
         }
     }
     None
+}
+
+#[cfg(feature = "auto-splitting")]
+pub fn store_auto_splitter_settings(
+    timer: &mut Timer,
+    runtime: &livesplit_core::auto_splitting::Runtime<SharedTimer>,
+) {
+    let Some(path) = runtime.loaded_path() else {
+        return;
+    };
+    let mut settings = livesplit_core::StoredAutoSplitterSettings::new();
+    settings.set_script_path(Some(path.to_string_lossy().into_owned()));
+    if let Some(map) = runtime.settings_map() {
+        settings.set_settings_map(map);
+    }
+    timer.set_stored_auto_splitter_settings(&settings);
 }
