@@ -37,6 +37,44 @@ In order to build and run a release build, use the following command:
 cargo run --release
 ```
 
+## macOS fullscreen overlay
+
+The timer joins all Spaces and can stay above another application's fullscreen
+window, including Silksong. Its existing always-on-top setting remains enabled.
+This applies to the timer window; editor windows keep their existing behavior.
+
+Run `cargo run -- --version` to identify the source revision of a build. A
+`-dirty` suffix means the executable includes uncommitted changes.
+
+Before marking an overlay build ready on macOS:
+
+- Build with `cargo build --locked` and check `target/debug/livesplit-one --version`.
+- Launch a separate timer with disposable splits and no autosplitter; leave any
+  existing attempt untouched.
+- Focus fullscreen Silksong and verify the timer stays visible above the game.
+- Switch between the desktop and Silksong's fullscreen Space in both directions.
+- Move and resize the timer, focus the game again, and repeat the Space switch.
+- Exit the test timer normally. Check that ordinary desktop behavior still works.
+
+Notes are not part of this change; showing, hiding, and moving notes will need
+another overlay regression check when the notes panel is added.
+
+Validation on December 1, 2026 (Apple Silicon, macOS 26.6):
+
+- `cargo build --locked -j 2` and `cargo fmt --check` passed.
+- `cargo test --locked -j 2` passed; the current timer crate contains zero tests.
+- `--version` identified the tested executable as `0.9.1 (e20237a78a92)`.
+- The user confirmed the overlay looked correct over fullscreen Silksong.
+- The test launch blocked access to the normal timer configuration with
+  `sandbox-exec`; its SHA-256 was unchanged after launch.
+- The user confirmed the timer stays visible after switching to the desktop
+  and back to fullscreen Silksong.
+- Moving/resizing and normal exit remain unverified.
+
+A direct launch from Codex failed at the existing global-hotkey initialization
+(`CouldntCreateEventTap`), before opening a window. The user launched the test
+from Terminal with `sudo`. This overlay change does not fix that startup issue.
+
 ## Configuration
 
 The config file and log file are located in the local data directory from [data_local_dir][data_local_dir]:

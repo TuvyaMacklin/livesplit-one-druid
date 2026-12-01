@@ -128,6 +128,24 @@ const CONTEXT_MENU_EDIT_SERVER: Selector = Selector::new("context-menu-edit-serv
 impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event, data: &mut MainState, env: &Env) {
         match event {
+            #[cfg(target_os = "macos")]
+            Event::WindowConnected => {
+                use druid::{HasRawWindowHandle, RawWindowHandle};
+                use objc2_app_kit::{NSView, NSWindowCollectionBehavior};
+
+                if let RawWindowHandle::AppKit(handle) = ctx.window().raw_window_handle() {
+                    // Druid owns this live view; WindowConnected runs on the main thread.
+                    let view = unsafe { &*handle.ns_view.cast::<NSView>() };
+                    if let Some(window) = view.window() {
+                        let behavior = window.collectionBehavior()
+                            | NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | NSWindowCollectionBehavior::FullScreenAuxiliary
+                            | NSWindowCollectionBehavior::CanJoinAllApplications;
+                        window.setCollectionBehavior(behavior);
+                        debug_assert_eq!(window.collectionBehavior(), behavior);
+                    }
+                }
+            }
             Event::AnimFrame(_) => {
                 ctx.request_anim_frame();
                 ctx.request_paint();
