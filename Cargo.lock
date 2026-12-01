@@ -1183,6 +1183,7 @@ dependencies = [
  "objc",
  "once_cell",
  "piet-common",
+ "raw-window-handle 0.5.2",
  "scopeguard",
  "time",
  "tracing",
@@ -2468,6 +2469,7 @@ dependencies = [
  "log",
  "mimalloc",
  "native-dialog",
+ "objc2-app-kit",
  "once_cell",
  "serde",
  "serde_yaml",
@@ -2640,7 +2642,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-uniform-type-identifiers",
- "raw-window-handle",
+ "raw-window-handle 0.6.2",
  "thiserror 2.0.18",
  "versions",
  "wfd",
@@ -3517,6 +3519,12 @@ dependencies = [
  "rayon",
  "rgb",
 ]
+
+[[package]]
+name = "raw-window-handle"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2ff9a1f06a88b01621b7ae906ef0211290d1c8a168a15542486a8f61c0833b9"
 
 [[package]]
 name = "raw-window-handle"
