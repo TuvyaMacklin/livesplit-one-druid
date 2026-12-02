@@ -347,12 +347,19 @@ impl Config {
         self.window.mouse_pass_through_while_running = b;
     }
 
-    // Just directly construct the HotkeySystem from the config.
     pub fn configure_hotkeys<E: event::CommandSink + Clone + Send + Sync + 'static>(
         &self,
         command_sink: E,
-    ) -> HotkeySystem<E> {
-        HotkeySystem::with_config(command_sink, self.hotkeys).unwrap()
+    ) -> Option<HotkeySystem<E>> {
+        HotkeySystem::with_config(command_sink, self.hotkeys)
+            .inspect_err(|error| {
+                eprintln!("Global hotkeys unavailable ({error}); use the right-click controls.")
+            })
+            .ok()
+    }
+
+    pub fn hotkey_config(&self) -> HotkeyConfig {
+        self.hotkeys
     }
 
     pub fn configure_timer(&self, timer: &mut Timer) {

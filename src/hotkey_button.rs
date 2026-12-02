@@ -246,15 +246,15 @@ impl fmt::Display for Hotkey {
                 fmt::Display::fmt(&key.modifiers, f)?;
                 f.write_str(" + ")?;
             }
-            f.write_str(
-                &HOTKEY_SYSTEM
-                    .read()
-                    .unwrap()
-                    .as_ref()
-                    .unwrap()
-                    .resolve_key(key.key_code, livesplit_core::Lang::English)
-                    .to_string(),
-            )
+            let system = HOTKEY_SYSTEM.read().unwrap();
+            if let Some(system) = system.as_ref() {
+                fmt::Display::fmt(
+                    &system.resolve_key(key.key_code, livesplit_core::Lang::English),
+                    f,
+                )
+            } else {
+                f.write_str(key.key_code.resolve_en_us())
+            }
         } else {
             Ok(())
         }
@@ -334,4 +334,16 @@ pub fn widget() -> impl Widget<Hotkey> {
         .with_child(Button::new("❌").on_click(|_, hotkey, _| {
             *hotkey = Hotkey(None);
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_hotkey_labels_work_without_input_monitoring() {
+        assert!(HOTKEY_SYSTEM.read().unwrap().is_none());
+        let hotkey = Hotkey(Some(KeyCode::Space.with_modifiers(Modifiers::empty())));
+        assert_eq!(hotkey.to_string(), "Space");
+    }
 }

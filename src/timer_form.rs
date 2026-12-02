@@ -452,7 +452,14 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                                 MenuItem::new("Window Settings")
                                     .command(CONTEXT_MENU_EDIT_WINDOW_SETTINGS),
                             )
-                            .entry(MenuItem::new("Hotkeys").command(CONTEXT_MENU_EDIT_HOTKEYS))
+                            .entry(
+                                MenuItem::new(if HOTKEY_SYSTEM.read().unwrap().is_some() {
+                                    "Hotkeys"
+                                } else {
+                                    "Hotkeys (unavailable)"
+                                })
+                                .command(CONTEXT_MENU_EDIT_HOTKEYS),
+                            )
                             .entry(MenuItem::new("Server").command(CONTEXT_MENU_EDIT_SERVER))
                             .separator()
                             .entry(MenuItem::new("Exit").command(REQUEST_EXIT)),
@@ -493,8 +500,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .deactivate();
+                        .map(|system| system.deactivate());
                     let run = data.timer.read().unwrap().run().clone();
                     let editor = RunEditor::new(run).unwrap();
                     let window = WindowDesc::new(run_editor::root_widget().lens(RunEditorLens))
@@ -539,8 +545,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .deactivate();
+                        .map(|system| system.deactivate());
                     let layout = data.layout_data.borrow().layout.clone();
                     let editor = LayoutEditor::new(layout).unwrap();
                     let window =
@@ -639,8 +644,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .deactivate();
+                        .map(|system| system.deactivate());
                     let window =
                         WindowDesc::new(hotkeys_editor::root_widget().lens(HotkeysEditorLens))
                             .title("Hotkeys")
@@ -651,7 +655,12 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                             .set_always_on_top(true);
                     let window_id = window.id;
                     ctx.new_window(window);
-                    let config = HOTKEY_SYSTEM.read().unwrap().as_ref().unwrap().config();
+                    let config = HOTKEY_SYSTEM
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .map(|system| system.config())
+                        .unwrap_or_else(|| data.config.borrow().hotkey_config());
                     data.hotkeys_editor = Some(OpenWindow {
                         id: window_id,
                         state: hotkeys_editor::State::new(config),
@@ -1478,7 +1487,11 @@ impl AppDelegate<MainState> for WindowManagement {
                         .unwrap();
                 }
                 data.run_editor = None;
-                let _ = HOTKEY_SYSTEM.write().unwrap().as_mut().unwrap().activate();
+                let _ = HOTKEY_SYSTEM
+                    .write()
+                    .unwrap()
+                    .as_mut()
+                    .map(|system| system.activate());
                 return;
             }
         }
@@ -1492,7 +1505,11 @@ impl AppDelegate<MainState> for WindowManagement {
                     layout_data.is_modified = true;
                 }
                 data.layout_editor = None;
-                let _ = HOTKEY_SYSTEM.write().unwrap().as_mut().unwrap().activate();
+                let _ = HOTKEY_SYSTEM
+                    .write()
+                    .unwrap()
+                    .as_mut()
+                    .map(|system| system.activate());
                 return;
             }
         }
@@ -1505,12 +1522,15 @@ impl AppDelegate<MainState> for WindowManagement {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .set_config(hotkey_config);
+                        .map(|system| system.set_config(hotkey_config));
                     data.config.borrow_mut().set_hotkeys(hotkey_config);
                 }
                 data.hotkeys_editor = None;
-                let _ = HOTKEY_SYSTEM.write().unwrap().as_mut().unwrap().activate();
+                let _ = HOTKEY_SYSTEM
+                    .write()
+                    .unwrap()
+                    .as_mut()
+                    .map(|system| system.activate());
                 return;
             }
         }
