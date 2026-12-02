@@ -129,6 +129,15 @@ WASM refusal, suspended startup with a real WASM fixture, and cancelling a
 pending quit. Live macOS checks are still required for Save/Save As/Load dialogs,
 all three close choices, and dialog visibility over fullscreen applications.
 
+## Global hotkey permissions
+
+If the platform refuses global keyboard monitoring, the timer still opens with
+its right-click controls. The Hotkeys menu is labelled unavailable; stored
+bindings remain editable and key labels use their English physical-key names.
+The launch log records the initialization error. Grant the required platform
+permission and restart to enable global shortcuts. This does not change
+checkpoint data or autosplitter permissions.
+
 ## Configuration
 
 The config file and log file are located in the local data directory from [data_local_dir][data_local_dir]:

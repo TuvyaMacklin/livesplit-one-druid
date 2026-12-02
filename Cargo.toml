@@ -9,7 +9,7 @@ build = "build.rs"
 
 [dependencies]
 druid = { git = "https://github.com/AlexKnauth/druid", branch = "dev", features = ["raw-win-handle"] }
-livesplit-core = { git = "https://github.com/TuvyaMacklin/livesplit-core", rev = "b42ea37fc09a7bb79b9b2c22168e62976092a9db", features = ["font-loading", "software-rendering", "image", "image-shrinking", "more-image-formats"] }
+livesplit-core = { git = "https://github.com/TuvyaMacklin/livesplit-core", rev = "2d59e9e9f014b15a130e2914321a13a64450aca1", features = ["font-loading", "software-rendering", "image", "image-shrinking", "more-image-formats"] }
 image = "0.25.5"
 log = { version = "0.4.22", features = ["serde"] }
 serde = { version = "1.0.215", features = ["derive", "rc"] }
@@ -28,7 +28,7 @@ futures = "0.3.31"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.3"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSSavePanel", "NSView", "NSWindow"] }
 
 [build-dependencies]
 embed-resource = "3.0.1"

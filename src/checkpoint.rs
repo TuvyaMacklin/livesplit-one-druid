@@ -36,14 +36,23 @@ pub fn write_checkpoint(path: &Path, bytes: &[u8]) -> Result<()> {
         file.sync_all()?;
         drop(file);
         fs::rename(&temporary, path)?;
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
         Ok::<_, std::io::Error>(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
-    result.context("Could not save the attempt; the timer is still paused")
+    result.context("Could not save the attempt; the timer is still paused")?;
+    #[cfg(unix)]
+    if let Err(error) = fs::File::open(parent).and_then(|directory| directory.sync_all()) {
+        if error.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(error).context(
+                "The attempt file was written, but its directory could not be synchronized",
+            );
+        }
+        // macOS can grant the selected file without granting access to its parent directory.
+        eprintln!("Attempt saved; directory synchronization unavailable: {error}");
+    }
+    Ok(())
 }
 
 pub fn save(data: &mut MainState, path: &Path) -> Result<()> {
@@ -103,6 +112,15 @@ pub fn load(data: &mut MainState, path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "auto-splitting")]
+pub fn start_updates_after_resume(data: &mut MainState) {
+    if data.resume_autosplitter && data.timer.read().unwrap().current_phase() == TimerPhase::Running
+    {
+        data.auto_splitter.start_updates();
+        data.resume_autosplitter = false;
+    }
+}
+
 fn ensure_editors_closed(data: &MainState) -> Result<()> {
     #[cfg(feature = "auto-splitting")]
     if data.autosplitter_editor.is_some() {
@@ -137,6 +155,42 @@ pub(crate) mod tests {
         );
         fs::remove_dir_all(dir).unwrap();
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saved_checkpoint_survives_denied_directory_read() {
+        const CHILD_PATH: &str = "LIVESPLIT_DIRECTORY_SYNC_TEST_PATH";
+        if let Some(path) = std::env::var_os(CHILD_PATH) {
+            write_checkpoint(Path::new(&path), b"saved checkpoint").unwrap();
+            return;
+        }
+        let dir = test_dir("restricted-directory").canonicalize().unwrap();
+        let path = dir.join("attempt.lsattempt");
+        let profile = format!(
+            "(version 1)(allow default)(deny file-read* (literal {:?}))",
+            dir.to_str().unwrap()
+        );
+        let output = std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", &profile])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "checkpoint::tests::saved_checkpoint_survives_denied_directory_read",
+                "--nocapture",
+            ])
+            .env(CHILD_PATH, &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Attempt saved; directory synchronization unavailable"),
+            "{:?}",
+            output
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"saved checkpoint");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     pub(crate) fn state() -> MainState {
         use std::{
             cell::{Cell, RefCell},
@@ -313,9 +367,7 @@ pub(crate) mod tests {
         save(&mut source, &path).unwrap();
         let mut loaded = state();
         // Keep an old module active to exercise its shutdown before publication.
-        std::rc::Rc::get_mut(&mut loaded.auto_splitter)
-            .unwrap()
-            .start_updates();
+        loaded.auto_splitter.start_updates();
         loaded
             .auto_splitter
             .load_from_path(loaded.timer.clone(), script.clone())
@@ -339,11 +391,17 @@ pub(crate) mod tests {
         );
         assert_eq!(loaded.auto_splitter.loaded_path(), Some(script));
         assert!(loaded.resume_autosplitter);
-        // Prove this fixture would change a paused clock if updates were enabled early.
-        std::rc::Rc::get_mut(&mut loaded.auto_splitter)
-            .unwrap()
-            .start_updates();
-        let expected = Some(livesplit_core::TimeSpan::from_seconds(999.0));
+        // Druid retains cloned state; runtime startup must not require exclusive Rc ownership.
+        let old_ui_state = loaded.clone();
+        assert!(std::rc::Rc::strong_count(&loaded.auto_splitter) > 1);
+        start_updates_after_resume(&mut loaded);
+        assert!(loaded.resume_autosplitter);
+        loaded.timer.write().unwrap().resume().unwrap();
+        start_updates_after_resume(&mut loaded);
+        assert!(!loaded.resume_autosplitter);
+        start_updates_after_resume(&mut loaded);
+        drop(old_ui_state);
+        let expected = livesplit_core::TimeSpan::from_seconds(999.0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while loaded
             .timer
@@ -352,14 +410,14 @@ pub(crate) mod tests {
             .snapshot()
             .current_time()
             .game_time
-            != expected
+            .is_none_or(|time| time < expected)
         {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
         assert_eq!(
             loaded.timer.read().unwrap().current_phase(),
-            TimerPhase::Paused
+            TimerPhase::Running
         );
         fs::remove_dir_all(dir).unwrap();
     }

@@ -124,7 +124,7 @@ impl MainState {
 
         let timer = timer.into_shared();
         let hotkey_system = config.configure_hotkeys(timer.clone());
-        *HOTKEY_SYSTEM.write().unwrap() = Some(hotkey_system);
+        *HOTKEY_SYSTEM.write().unwrap() = hotkey_system;
 
         #[cfg(feature = "auto-splitting")]
         let auto_splitter = livesplit_core::auto_splitting::Runtime::new();

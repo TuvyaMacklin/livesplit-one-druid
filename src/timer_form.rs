@@ -146,6 +146,32 @@ enum CloseChoice {
     Cancel,
 }
 
+#[cfg(target_os = "macos")]
+fn raise_file_dialogs() {
+    use objc2::{runtime::NSObjectProtocol, ClassType, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSSavePanel, NSWindowCollectionBehavior};
+
+    let app = NSApplication::sharedApplication(
+        MainThreadMarker::new().expect("Animation runs on the main thread"),
+    );
+    for window in app.windows() {
+        // NSOpenPanel inherits NSSavePanel; Druid opens both without a parent window.
+        if window.isKindOfClass(NSSavePanel::class()) {
+            let behavior = window.collectionBehavior()
+                | NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::CanJoinAllApplications;
+            if window.collectionBehavior() != behavior || window.level() < 4 {
+                window.setCollectionBehavior(behavior);
+                window.setLevel(window.level().max(4));
+                window.orderFrontRegardless();
+                debug_assert_eq!(window.collectionBehavior(), behavior);
+                debug_assert!(window.level() >= 4);
+            }
+        }
+    }
+}
+
 fn attempt_dialog(title: &str) -> FileDialogOptions {
     FileDialogOptions::new()
         .title(title)
@@ -159,17 +185,12 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event, data: &mut MainState, env: &Env) {
         match event {
             Event::AnimFrame(_) => {
+                #[cfg(target_os = "macos")]
+                raise_file_dialogs();
                 ctx.request_anim_frame();
                 ctx.request_paint();
                 #[cfg(feature = "auto-splitting")]
-                if data.resume_autosplitter
-                    && data.timer.read().unwrap().current_phase() == TimerPhase::Running
-                {
-                    if let Some(runtime) = std::rc::Rc::get_mut(&mut data.auto_splitter) {
-                        runtime.start_updates();
-                        data.resume_autosplitter = false;
-                    }
-                }
+                crate::checkpoint::start_updates_after_resume(data);
                 #[cfg(target_os = "macos")]
                 if !self.overlay_initialized {
                     use druid::{HasRawWindowHandle, RawWindowHandle};
@@ -452,7 +473,14 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                                 MenuItem::new("Window Settings")
                                     .command(CONTEXT_MENU_EDIT_WINDOW_SETTINGS),
                             )
-                            .entry(MenuItem::new("Hotkeys").command(CONTEXT_MENU_EDIT_HOTKEYS))
+                            .entry(
+                                MenuItem::new(if HOTKEY_SYSTEM.read().unwrap().is_some() {
+                                    "Hotkeys"
+                                } else {
+                                    "Hotkeys (unavailable)"
+                                })
+                                .command(CONTEXT_MENU_EDIT_HOTKEYS),
+                            )
                             .entry(MenuItem::new("Server").command(CONTEXT_MENU_EDIT_SERVER))
                             .separator()
                             .entry(MenuItem::new("Exit").command(REQUEST_EXIT)),
@@ -493,8 +521,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .deactivate();
+                        .map(|system| system.deactivate());
                     let run = data.timer.read().unwrap().run().clone();
                     let editor = RunEditor::new(run).unwrap();
                     let window = WindowDesc::new(run_editor::root_widget().lens(RunEditorLens))
@@ -539,8 +566,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .deactivate();
+                        .map(|system| system.deactivate());
                     let layout = data.layout_data.borrow().layout.clone();
                     let editor = LayoutEditor::new(layout).unwrap();
                     let window =
@@ -639,8 +665,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .deactivate();
+                        .map(|system| system.deactivate());
                     let window =
                         WindowDesc::new(hotkeys_editor::root_widget().lens(HotkeysEditorLens))
                             .title("Hotkeys")
@@ -651,7 +676,12 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                             .set_always_on_top(true);
                     let window_id = window.id;
                     ctx.new_window(window);
-                    let config = HOTKEY_SYSTEM.read().unwrap().as_ref().unwrap().config();
+                    let config = HOTKEY_SYSTEM
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .map(|system| system.config())
+                        .unwrap_or_else(|| data.config.borrow().hotkey_config());
                     data.hotkeys_editor = Some(OpenWindow {
                         id: window_id,
                         state: hotkeys_editor::State::new(config),
@@ -1478,7 +1508,11 @@ impl AppDelegate<MainState> for WindowManagement {
                         .unwrap();
                 }
                 data.run_editor = None;
-                let _ = HOTKEY_SYSTEM.write().unwrap().as_mut().unwrap().activate();
+                let _ = HOTKEY_SYSTEM
+                    .write()
+                    .unwrap()
+                    .as_mut()
+                    .map(|system| system.activate());
                 return;
             }
         }
@@ -1492,7 +1526,11 @@ impl AppDelegate<MainState> for WindowManagement {
                     layout_data.is_modified = true;
                 }
                 data.layout_editor = None;
-                let _ = HOTKEY_SYSTEM.write().unwrap().as_mut().unwrap().activate();
+                let _ = HOTKEY_SYSTEM
+                    .write()
+                    .unwrap()
+                    .as_mut()
+                    .map(|system| system.activate());
                 return;
             }
         }
@@ -1505,12 +1543,15 @@ impl AppDelegate<MainState> for WindowManagement {
                         .write()
                         .unwrap()
                         .as_mut()
-                        .unwrap()
-                        .set_config(hotkey_config);
+                        .map(|system| system.set_config(hotkey_config));
                     data.config.borrow_mut().set_hotkeys(hotkey_config);
                 }
                 data.hotkeys_editor = None;
-                let _ = HOTKEY_SYSTEM.write().unwrap().as_mut().unwrap().activate();
+                let _ = HOTKEY_SYSTEM
+                    .write()
+                    .unwrap()
+                    .as_mut()
+                    .map(|system| system.activate());
                 return;
             }
         }
