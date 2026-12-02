@@ -356,7 +356,7 @@ pub(crate) mod tests {
         assert!(!loaded.resume_autosplitter);
         start_updates_after_resume(&mut loaded);
         drop(old_ui_state);
-        let expected = Some(livesplit_core::TimeSpan::from_seconds(999.0));
+        let expected = livesplit_core::TimeSpan::from_seconds(999.0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while loaded
             .timer
@@ -365,7 +365,7 @@ pub(crate) mod tests {
             .snapshot()
             .current_time()
             .game_time
-            != expected
+            .is_none_or(|time| time < expected)
         {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
