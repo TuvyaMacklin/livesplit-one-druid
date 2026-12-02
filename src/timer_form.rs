@@ -190,14 +190,7 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                 ctx.request_anim_frame();
                 ctx.request_paint();
                 #[cfg(feature = "auto-splitting")]
-                if data.resume_autosplitter
-                    && data.timer.read().unwrap().current_phase() == TimerPhase::Running
-                {
-                    if let Some(runtime) = std::rc::Rc::get_mut(&mut data.auto_splitter) {
-                        runtime.start_updates();
-                        data.resume_autosplitter = false;
-                    }
-                }
+                crate::checkpoint::start_updates_after_resume(data);
                 #[cfg(target_os = "macos")]
                 if !self.overlay_initialized {
                     use druid::{HasRawWindowHandle, RawWindowHandle};
