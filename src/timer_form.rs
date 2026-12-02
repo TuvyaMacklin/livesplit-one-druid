@@ -146,6 +146,32 @@ enum CloseChoice {
     Cancel,
 }
 
+#[cfg(target_os = "macos")]
+fn raise_file_dialogs() {
+    use objc2::{runtime::NSObjectProtocol, ClassType, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSSavePanel, NSWindowCollectionBehavior};
+
+    let app = NSApplication::sharedApplication(
+        MainThreadMarker::new().expect("Animation runs on the main thread"),
+    );
+    for window in app.windows() {
+        // NSOpenPanel inherits NSSavePanel; Druid opens both without a parent window.
+        if window.isKindOfClass(NSSavePanel::class()) {
+            let behavior = window.collectionBehavior()
+                | NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::CanJoinAllApplications;
+            if window.collectionBehavior() != behavior || window.level() < 4 {
+                window.setCollectionBehavior(behavior);
+                window.setLevel(window.level().max(4));
+                window.orderFrontRegardless();
+                debug_assert_eq!(window.collectionBehavior(), behavior);
+                debug_assert!(window.level() >= 4);
+            }
+        }
+    }
+}
+
 fn attempt_dialog(title: &str) -> FileDialogOptions {
     FileDialogOptions::new()
         .title(title)
@@ -159,6 +185,8 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event, data: &mut MainState, env: &Env) {
         match event {
             Event::AnimFrame(_) => {
+                #[cfg(target_os = "macos")]
+                raise_file_dialogs();
                 ctx.request_anim_frame();
                 ctx.request_paint();
                 #[cfg(feature = "auto-splitting")]
