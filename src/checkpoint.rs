@@ -36,14 +36,23 @@ pub fn write_checkpoint(path: &Path, bytes: &[u8]) -> Result<()> {
         file.sync_all()?;
         drop(file);
         fs::rename(&temporary, path)?;
-        #[cfg(unix)]
-        fs::File::open(parent)?.sync_all()?;
         Ok::<_, std::io::Error>(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
-    result.context("Could not save the attempt; the timer is still paused")
+    result.context("Could not save the attempt; the timer is still paused")?;
+    #[cfg(unix)]
+    if let Err(error) = fs::File::open(parent).and_then(|directory| directory.sync_all()) {
+        if error.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(error).context(
+                "The attempt file was written, but its directory could not be synchronized",
+            );
+        }
+        // macOS can grant the selected file without granting access to its parent directory.
+        eprintln!("Attempt saved; directory synchronization unavailable: {error}");
+    }
+    Ok(())
 }
 
 pub fn save(data: &mut MainState, path: &Path) -> Result<()> {
@@ -146,6 +155,42 @@ pub(crate) mod tests {
         );
         fs::remove_dir_all(dir).unwrap();
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saved_checkpoint_survives_denied_directory_read() {
+        const CHILD_PATH: &str = "LIVESPLIT_DIRECTORY_SYNC_TEST_PATH";
+        if let Some(path) = std::env::var_os(CHILD_PATH) {
+            write_checkpoint(Path::new(&path), b"saved checkpoint").unwrap();
+            return;
+        }
+        let dir = test_dir("restricted-directory").canonicalize().unwrap();
+        let path = dir.join("attempt.lsattempt");
+        let profile = format!(
+            "(version 1)(allow default)(deny file-read* (literal {:?}))",
+            dir.to_str().unwrap()
+        );
+        let output = std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", &profile])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "checkpoint::tests::saved_checkpoint_survives_denied_directory_read",
+                "--nocapture",
+            ])
+            .env(CHILD_PATH, &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Attempt saved; directory synchronization unavailable"),
+            "{:?}",
+            output
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"saved checkpoint");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     pub(crate) fn state() -> MainState {
         use std::{
             cell::{Cell, RefCell},
