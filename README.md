@@ -93,6 +93,42 @@ Packaged-app follow-up on December 1, 2026:
 - Moving/resizing, editor behavior in accessory mode, and other platforms remain
   unverified. Notes are still not implemented in this fork.
 
+## Saving and loading unfinished attempts
+
+The timer's right-click menu provides **Save Attempt**, **Save Attempt As…**, and
+**Load Attempt…**. Saving pauses the timer and leaves it paused. Save asks for a
+location the first time, then updates that `.lsattempt` document. Save As writes
+a separate copy and makes that the current document. Cancelling a dialog or a
+failed write leaves the timer open; a failed Save As keeps the previous document
+location. Writes use a synced temporary file and atomic replacement.
+
+One document contains the route and split order, reference times, autosplitter
+selections/settings and script path, Real Time and Game Time, recorded split
+times, skipped splits, current position, and attempt/pause bookkeeping. It does
+not contain the WASM program, Silksong's game save, transient counters, or
+internal autosplitter memory. Keep the referenced WASM file available. Prototype
+version-1 checkpoints are not supported by the new version-2 document format.
+
+Load requires an idle timer. It validates the document and any selected WASM
+module before replacing state, restores the embedded route, and leaves the
+attempt paused. It detaches the restored route from the previous `.lss` path so
+saving splits cannot overwrite an unrelated route. Use the existing **Resume**
+control when ready. Autosplitter updates stay suspended until then; dynamically
+generated autosplitter settings controls may become available after resuming.
+Close the splits, layout, and autosplitter settings editors before saving/loading.
+
+Closing an unfinished attempt asks **Save / Don't Save / Cancel** and pauses the
+timer while you decide. Cancel keeps the timer open and paused. Failed or
+cancelled checkpoint saves cannot complete a pending quit. Normal `.lss` saves
+remain separate from attempt documents.
+
+Validation: 121 timer-engine tests and six desktop integration tests pass. The
+desktop tests cover atomic writes, failed Save As, remembered paths, restoring
+both clocks and progress, selected event order, active-attempt refusal, missing
+WASM refusal, suspended startup with a real WASM fixture, and cancelling a
+pending quit. Live macOS checks are still required for Save/Save As/Load dialogs,
+all three close choices, and dialog visibility over fullscreen applications.
+
 ## Configuration
 
 The config file and log file are located in the local data directory from [data_local_dir][data_local_dir]:

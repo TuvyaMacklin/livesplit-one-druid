@@ -19,6 +19,7 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 use crate::config::Config;
 
+mod checkpoint;
 mod cli;
 mod color_button;
 mod combo_box;
@@ -82,6 +83,15 @@ pub struct MainState {
     #[data(ignore)]
     render_size: Rc<Cell<(u32, u32)>>,
     mouse_pass_through: bool,
+    #[data(ignore)]
+    attempt_path: Option<std::path::PathBuf>,
+    #[data(ignore)]
+    attempt_close_prompt: Option<WindowId>,
+    #[data(ignore)]
+    timer_window: Option<WindowId>,
+    quit_approved: bool,
+    #[cfg(feature = "auto-splitting")]
+    resume_autosplitter: bool,
 }
 
 pub struct LayoutData {
@@ -148,6 +158,12 @@ impl MainState {
                 window_h.round() as u32,
             ))),
             mouse_pass_through: false,
+            attempt_path: None,
+            attempt_close_prompt: None,
+            timer_window: None,
+            quit_approved: false,
+            #[cfg(feature = "auto-splitting")]
+            resume_autosplitter: false,
         }
     }
 }

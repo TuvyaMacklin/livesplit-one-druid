@@ -67,6 +67,7 @@ enum SettingRowValue {
         heading_level: u32,
     },
     Bool(bool),
+    Text(String),
     Choice {
         current: usize,
         options: Arc<Vec<ChoiceOption>>,
@@ -190,6 +191,17 @@ fn build_rows(widgets: &[SettingsWidget], settings_map: Option<&SettingsMap>) ->
                     indent,
                 )
             }
+            WidgetKind::TextInput { default_value } => {
+                let value = settings_map
+                    .and_then(|m| m.get(widget.key.as_ref()))
+                    .and_then(|v| v.as_string())
+                    .unwrap_or(default_value)
+                    .to_string();
+                (
+                    SettingRowValue::Text(value),
+                    current_heading_level.map_or(0, |h| h + 1),
+                )
+            }
             WidgetKind::FileSelect { filters } => {
                 let path = settings_map
                     .and_then(|m| m.get(widget.key.as_ref()))
@@ -248,6 +260,7 @@ impl ListIter<SettingRow> for State {
                 let setting_value = match &value {
                     SettingRowValue::Title { .. } => continue,
                     SettingRowValue::Bool(b) => SettingValue::Bool(*b),
+                    SettingRowValue::Text(value) => SettingValue::String(value.as_str().into()),
                     SettingRowValue::Choice { current, options } => {
                         if let Some(opt) = options.get(*current) {
                             SettingValue::String(opt.key.to_string().into())
@@ -598,6 +611,17 @@ fn setting_value_widget() -> impl Widget<SettingRow> {
                 // Title rows don't have a value widget, but this is needed for exhaustiveness
                 Box::new(druid::widget::SizedBox::empty())
             }
+            SettingRowValue::Text(_) => Box::new(
+                druid::widget::TextBox::new()
+                    .lens(Identity.map(
+                        |row: &SettingRow| match &row.value {
+                            SettingRowValue::Text(value) => value.clone(),
+                            _ => String::new(),
+                        },
+                        |row: &mut SettingRow, value| row.value = SettingRowValue::Text(value),
+                    ))
+                    .expand_width(),
+            ),
             SettingRowValue::Bool(_) => Box::new(
                 Switch::new()
                     .lens(Identity.map(
