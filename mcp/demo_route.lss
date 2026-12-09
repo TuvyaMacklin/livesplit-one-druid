@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Run version="1.7.0"><GameIcon/><GameName>LiveSplit MCP Demo</GameName><CategoryName>Disposable test</CategoryName>
+<Offset>00:00:00</Offset><AttemptCount>0</AttemptCount><Segments>
+<Segment><Name>First</Name><SplitTimes/><BestSegmentTime/><SegmentHistory/></Segment>
+<Segment><Name>Second</Name><SplitTimes/><BestSegmentTime/><SegmentHistory/></Segment>
+<Segment><Name>Finish</Name><SplitTimes/><BestSegmentTime/><SegmentHistory/></Segment>
+</Segments></Run>
