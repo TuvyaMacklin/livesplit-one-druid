@@ -64,7 +64,9 @@ pub fn save(data: &mut MainState, path: &Path) -> Result<()> {
         crate::config::store_auto_splitter_settings(&mut timer, &data.auto_splitter);
         timer.save_checkpoint().map_err(anyhow::Error::msg)?
     };
+    let snapshot = attempt_snapshot(&saved)?;
     write_checkpoint(path, saved.as_bytes())?;
+    data.saved_attempt = Some(std::rc::Rc::new(snapshot));
     data.attempt_path = Some(path.to_owned());
     Ok(())
 }
@@ -85,6 +87,7 @@ pub fn load(data: &mut MainState, path: &Path) -> Result<()> {
     restored
         .restore_checkpoint(&bytes)
         .map_err(anyhow::Error::msg)?;
+    let snapshot = attempt_snapshot(&restored.save_checkpoint().map_err(anyhow::Error::msg)?)?;
     #[cfg(feature = "auto-splitting")]
     let runtime = {
         let runtime = livesplit_core::auto_splitting::Runtime::new_suspended();
@@ -107,6 +110,7 @@ pub fn load(data: &mut MainState, path: &Path) -> Result<()> {
         data.auto_splitter = std::rc::Rc::new(runtime);
         data.resume_autosplitter = true;
     }
+    data.saved_attempt = Some(std::rc::Rc::new(snapshot));
     data.config.borrow_mut().detach_splits();
     data.attempt_path = Some(path.to_owned());
     Ok(())
@@ -119,6 +123,28 @@ pub fn start_updates_after_resume(data: &mut MainState) {
         data.auto_splitter.start_updates();
         data.resume_autosplitter = false;
     }
+}
+
+fn attempt_snapshot(saved: &str) -> Result<serde_json::Value> {
+    let mut snapshot: serde_json::Value = serde_json::from_str(saved)?;
+    // Wall-clock duration and accumulated pause time advance even while safely saved and paused.
+    let fields = snapshot
+        .as_object_mut()
+        .context("Invalid attempt snapshot")?;
+    fields.remove("duration_ns");
+    fields.remove("paused_ns");
+    Ok(snapshot)
+}
+
+pub fn has_unsaved_changes(data: &MainState) -> Result<bool> {
+    let Some(saved) = &data.saved_attempt else {
+        return Ok(true);
+    };
+    let mut timer = data.timer.write().unwrap();
+    #[cfg(feature = "auto-splitting")]
+    crate::config::store_auto_splitter_settings(&mut timer, &data.auto_splitter);
+    let current = timer.save_checkpoint().map_err(anyhow::Error::msg)?;
+    Ok(&attempt_snapshot(&current)? != saved.as_ref())
 }
 
 fn ensure_editors_closed(data: &MainState) -> Result<()> {
@@ -222,6 +248,7 @@ pub(crate) mod tests {
             render_size: Rc::new(Cell::new((300, 500))),
             mouse_pass_through: false,
             attempt_path: None,
+            saved_attempt: None,
             attempt_close_prompt: None,
             timer_window: None,
             quit_approved: false,
@@ -275,6 +302,7 @@ pub(crate) mod tests {
             loaded.timer.read().unwrap().snapshot().current_time(),
             expected
         );
+        assert!(!has_unsaved_changes(&loaded).unwrap());
         let current_path = loaded.attempt_path.clone();
         assert!(load(&mut loaded, &first).is_err());
         assert_eq!(loaded.attempt_path, current_path);
@@ -282,6 +310,35 @@ pub(crate) mod tests {
             loaded.timer.read().unwrap().snapshot().current_time(),
             expected
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn closing_prompts_only_for_unsaved_attempt_changes() {
+        let dir = test_dir("unsaved-changes");
+        let path = dir.join("saved.lsattempt");
+        let mut data = state();
+        data.timer.write().unwrap().start().unwrap();
+        pause(&mut data.timer.write().unwrap()).unwrap();
+        assert!(has_unsaved_changes(&data).unwrap());
+        save(&mut data, &path).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        assert!(!has_unsaved_changes(&data).unwrap());
+
+        data.timer.write().unwrap().skip_split().unwrap();
+        assert!(has_unsaved_changes(&data).unwrap());
+        assert!(save(&mut data, &dir).is_err());
+        assert!(has_unsaved_changes(&data).unwrap());
+        save(&mut data, &path).unwrap();
+        assert!(!has_unsaved_changes(&data).unwrap());
+
+        let mut loaded = state();
+        load(&mut loaded, &path).unwrap();
+        assert!(!has_unsaved_changes(&loaded).unwrap());
+        loaded.timer.write().unwrap().resume().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        pause(&mut loaded.timer.write().unwrap()).unwrap();
+        assert!(has_unsaved_changes(&loaded).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -391,6 +448,7 @@ pub(crate) mod tests {
         );
         assert_eq!(loaded.auto_splitter.loaded_path(), Some(script));
         assert!(loaded.resume_autosplitter);
+        assert!(!has_unsaved_changes(&loaded).unwrap());
         // Druid retains cloned state; runtime startup must not require exclusive Rc ownership.
         let old_ui_state = loaded.clone();
         assert!(std::rc::Rc::strong_count(&loaded.auto_splitter) > 1);

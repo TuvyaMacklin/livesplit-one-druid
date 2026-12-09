@@ -1076,38 +1076,66 @@ impl<T: Widget<MainState>> WithMenu<T> {
                 or_show_error(Err(error));
                 return;
             }
-            use druid::widget::{Button, Label};
-            let main = ctx.window_id();
-            let mut buttons = Flex::row();
-            for (label, choice) in [
-                ("Don't Save", CloseChoice::Discard),
-                ("Cancel", CloseChoice::Cancel),
-                ("Save", CloseChoice::Save),
-            ] {
-                buttons.add_child(
-                    Button::new(label)
-                        .on_click(move |ctx, _: &mut MainState, _| {
-                            ctx.submit_command(commands::CLOSE_WINDOW);
-                            ctx.submit_command(ATTEMPT_CLOSE_CHOICE.with(choice).to(main));
-                        })
-                        .padding(5.0),
-                );
+            match crate::checkpoint::has_unsaved_changes(data) {
+                Ok(false) => {
+                    self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
+                    return;
+                }
+                Ok(true) => {}
+                Err(error) => {
+                    or_show_error(Err(error));
+                    return;
+                }
             }
-            let dialog = WindowDesc::new(
-                Flex::column()
-                    .with_child(
-                        Label::new("Save this unfinished attempt before quitting?").padding(10.0),
-                    )
-                    .with_child(Label::new("Your attempt is paused.").padding(5.0))
-                    .with_child(buttons)
-                    .padding(10.0),
-            )
-            .title("Save Attempt?")
-            .window_size((460.0, 160.0))
-            .resizable(false)
-            .set_level(WindowLevel::Modal(ctx.window().clone()));
-            data.attempt_close_prompt = Some(dialog.id);
-            ctx.new_window(dialog);
+            #[cfg(target_os = "macos")]
+            {
+                match attempt_close_dialog() {
+                    CloseChoice::Save => {
+                        self.close_after_attempt_save = true;
+                        self.save_attempt(ctx, data, false);
+                    }
+                    CloseChoice::Discard => {
+                        self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
+                    }
+                    CloseChoice::Cancel => {}
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                use druid::widget::{Button, Label};
+                let main = ctx.window_id();
+                let mut buttons = Flex::row();
+                for (label, choice) in [
+                    ("Don't Save", CloseChoice::Discard),
+                    ("Cancel", CloseChoice::Cancel),
+                    ("Save", CloseChoice::Save),
+                ] {
+                    buttons.add_child(
+                        Button::new(label)
+                            .on_click(move |ctx, _: &mut MainState, _| {
+                                ctx.submit_command(commands::CLOSE_WINDOW);
+                                ctx.submit_command(ATTEMPT_CLOSE_CHOICE.with(choice).to(main));
+                            })
+                            .padding(5.0),
+                    );
+                }
+                let dialog = WindowDesc::new(
+                    Flex::column()
+                        .with_child(
+                            Label::new("Save this unfinished attempt before quitting?")
+                                .padding(10.0),
+                        )
+                        .with_child(Label::new("Your attempt is paused.").padding(5.0))
+                        .with_child(buttons)
+                        .padding(10.0),
+                )
+                .title("Save Attempt?")
+                .window_size((460.0, 160.0))
+                .resizable(false)
+                .set_level(WindowLevel::Modal(ctx.window().clone()));
+                data.attempt_close_prompt = Some(dialog.id);
+                ctx.new_window(dialog);
+            }
         } else {
             self.intent = Intent::RESET
                 .with(Intent::MAYBE_SAVE_SPLITS)
@@ -1619,6 +1647,42 @@ pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
         .delegate(WindowManagement)
         .launch(state)
         .unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn attempt_close_dialog() -> CloseChoice {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSAlertThirdButtonReturn,
+        NSWindowCollectionBehavior,
+    };
+    use objc2_foundation::NSString;
+
+    let alert = NSAlert::new(MainThreadMarker::new().expect("Close runs on the main thread"));
+    alert.setAlertStyle(NSAlertStyle::Warning);
+    alert.setMessageText(&NSString::from_str("Save Attempt?"));
+    alert.setInformativeText(&NSString::from_str(
+        "Your attempt has been updated but not yet saved. Do you want to save your attempt before quitting? Your attempt is paused.",
+    ));
+    for title in ["Save", "Cancel", "Don't Save"] {
+        alert.addButtonWithTitle(&NSString::from_str(title));
+    }
+    let window = alert.window();
+    window.setLevel(objc2_app_kit::NSFloatingWindowLevel + 1);
+    window.setCollectionBehavior(
+        window.collectionBehavior()
+            | NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::CanJoinAllApplications,
+    );
+    let response = alert.runModal();
+    if response == NSAlertFirstButtonReturn {
+        CloseChoice::Save
+    } else if response == NSAlertThirdButtonReturn {
+        CloseChoice::Discard
+    } else {
+        CloseChoice::Cancel
+    }
 }
 
 fn message_dialog_confirm(_title: &str, _text: &str) -> native_dialog::Result<bool> {
