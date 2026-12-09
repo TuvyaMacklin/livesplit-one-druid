@@ -366,6 +366,40 @@ pub(crate) mod tests {
 
     #[cfg(feature = "auto-splitting")]
     #[test]
+    fn loading_equivalent_autosplitter_xml_does_not_create_unsaved_changes() {
+        use livesplit_core::auto_splitting::settings;
+        let dir = test_dir("equivalent-settings");
+        let path = dir.join("attempt.lsattempt");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/set_game_time.wasm");
+        let mut selected = livesplit_core::StoredAutoSplitterSettings::new();
+        selected.set_script_path(Some(script.to_string_lossy().into_owned()));
+        let mut map = settings::Map::new();
+        map.insert("choice".into(), settings::Value::String("Dash".into()));
+        selected.set_settings_map(map);
+        let mut run = state().timer.read().unwrap().run().clone();
+        *run.auto_splitter_settings_mut() = selected
+            .to_xml_string()
+            .replace("value=\"Dash\"/>", "value=\"Dash\"></Setting>");
+        let mut timer = Timer::new(run).unwrap();
+        timer.start().unwrap();
+        pause(&mut timer).unwrap();
+        fs::write(&path, timer.save_checkpoint().unwrap()).unwrap();
+        let mut loaded = state();
+        load(&mut loaded, &path).unwrap();
+        assert!(!has_unsaved_changes(&loaded).unwrap());
+        let mut changed = settings::Map::new();
+        changed.insert(
+            "choice".into(),
+            settings::Value::String("Silk Spear".into()),
+        );
+        loaded.auto_splitter.set_settings_map(changed).unwrap();
+        assert!(has_unsaved_changes(&loaded).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(feature = "auto-splitting")]
+    #[test]
     fn selected_events_survive_without_restoring_autosplitter_memory() {
         use livesplit_core::auto_splitting::settings;
         let dir = test_dir("settings");

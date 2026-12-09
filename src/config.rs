@@ -745,7 +745,13 @@ pub fn store_auto_splitter_settings(
     if let Some(map) = runtime.settings_map() {
         settings.set_settings_map(map);
     }
-    timer.set_stored_auto_splitter_settings(&settings);
+    if !timer
+        .run()
+        .stored_auto_splitter_settings()
+        .is_ok_and(|stored| stored == settings)
+    {
+        timer.set_stored_auto_splitter_settings(&settings);
+    }
 }
 
 #[cfg(test)]
