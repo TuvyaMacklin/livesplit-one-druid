@@ -489,7 +489,16 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                 }
             }
             Event::Command(command) => {
-                if command.is(REQUEST_EXIT) {
+                if let Some(request) = command.get(crate::server::CONTROL) {
+                    request.handle(data);
+                    ctx.set_handled();
+                } else if command.is(crate::server::CLOSE) {
+                    match crate::server::ensure_can_close(data) {
+                        Ok(()) => self.intent = Intent::EXIT,
+                        Err(error) => log::warn!("MCP close refused: {error:#}"),
+                    }
+                    ctx.set_handled();
+                } else if command.is(REQUEST_EXIT) {
                     self.request_exit(ctx, data);
                 } else if command.is(SAVE_ATTEMPT) || command.is(SAVE_ATTEMPT_AS) {
                     self.save_attempt(ctx, data, command.is(SAVE_ATTEMPT_AS));
@@ -1627,7 +1636,7 @@ impl AppDelegate<MainState> for WindowManagement {
 
 pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
     state.timer_window = Some(window.id);
-    AppLauncher::with_window(window)
+    let launcher = AppLauncher::with_window(window)
         .configure_env(|env, _| {
             env.set(
                 theme::SELECTED_TEXT_BACKGROUND_COLOR,
@@ -1645,9 +1654,16 @@ pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
             env.set(theme::PRIMARY_LIGHT, PRIMARY_LIGHT);
             env.set(theme::BUTTON_BORDER_RADIUS, BUTTON_BORDER_RADIUS);
         })
-        .delegate(WindowManagement)
-        .launch(state)
-        .unwrap();
+        .delegate(WindowManagement);
+    if let Err(error) = state
+        .config
+        .borrow()
+        .maybe_start_server(state.timer.clone(), launcher.get_external_handle())
+    {
+        eprintln!("Could not start timer control server: {error:#}");
+        return;
+    }
+    launcher.launch(state).unwrap();
 }
 
 #[cfg(target_os = "macos")]

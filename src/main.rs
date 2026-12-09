@@ -115,7 +115,7 @@ impl<T: Data> Data for OpenWindow<T> {
 }
 
 impl MainState {
-    fn new(mut config: Config) -> Self {
+    fn new(mut config: Config, defer_autosplitter: bool) -> Self {
         config.setup_logging();
 
         let run = config.parse_run_or_default();
@@ -129,11 +129,13 @@ impl MainState {
         *HOTKEY_SYSTEM.write().unwrap() = hotkey_system;
 
         #[cfg(feature = "auto-splitting")]
-        let auto_splitter = livesplit_core::auto_splitting::Runtime::new();
+        let auto_splitter = if defer_autosplitter {
+            livesplit_core::auto_splitting::Runtime::new_suspended()
+        } else {
+            livesplit_core::auto_splitting::Runtime::new()
+        };
         #[cfg(feature = "auto-splitting")]
         config.maybe_load_auto_splitter(&auto_splitter, timer.clone());
-
-        config.maybe_start_server(timer.clone());
 
         let (window_w, window_h) = config.window_size();
 
@@ -166,7 +168,7 @@ impl MainState {
             timer_window: None,
             quit_approved: false,
             #[cfg(feature = "auto-splitting")]
-            resume_autosplitter: false,
+            resume_autosplitter: defer_autosplitter,
         }
     }
 }
@@ -267,7 +269,8 @@ impl Lens<MainState, server_editor::State> for ServerEditorLens {
 
 fn main() {
     let cli = cli::Cli::parse();
+    let defer_autosplitter = cli.defer_autosplitter;
     let config = Config::load(cli);
     let window = config.build_window();
-    timer_form::launch(MainState::new(config), window);
+    timer_form::launch(MainState::new(config, defer_autosplitter), window);
 }

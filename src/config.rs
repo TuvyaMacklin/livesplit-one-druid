@@ -188,6 +188,10 @@ static CONFIG_PATH: Lazy<PathBuf> = Lazy::new(|| {
 impl Config {
     pub fn load(cli: cli::Cli) -> Self {
         let mut cfg = Self::parse().unwrap_or_default();
+        if let Some(port) = cli.server_port {
+            cfg.server.enable = true;
+            cfg.server.port = port.into();
+        }
         cfg.load_splits_path(cli.splits);
         cfg.load_layout_path(cli.layout);
         cfg.load_autosplitter_path(cli.autosplitter);
@@ -684,10 +688,11 @@ impl Config {
         self.server = server;
     }
 
-    pub fn maybe_start_server(&self, timer: SharedTimer) {
+    pub fn maybe_start_server(&self, timer: SharedTimer, sink: druid::ExtEventSink) -> Result<()> {
         if self.server.enable {
-            server::server_start(self.server.port, timer);
+            server::server_start(self.server.port, timer, sink)?;
         }
+        Ok(())
     }
 }
 
@@ -741,4 +746,17 @@ pub fn store_auto_splitter_settings(
         settings.set_settings_map(map);
     }
     timer.set_stored_auto_splitter_settings(&settings);
+}
+
+#[cfg(test)]
+mod mcp_demo_tests {
+    use super::*;
+
+    #[test]
+    fn packaged_demo_route_loads_as_three_livesplit_segments() {
+        let parsed = composite::parse(include_bytes!("../mcp/demo_route.lss"), None).unwrap();
+        assert_eq!(parsed.kind, TimerKind::LiveSplit);
+        assert_eq!(parsed.run.game_name(), "LiveSplit MCP Demo");
+        assert_eq!(parsed.run.len(), 3);
+    }
 }

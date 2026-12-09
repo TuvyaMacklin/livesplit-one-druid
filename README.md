@@ -161,3 +161,8 @@ log:
 
   [data_local_dir]: https://docs.rs/directories/latest/directories/struct.ProjectDirs.html#method.data_local_dir
   [livesplit-core]: https://github.com/LiveSplit/livesplit-core
+
+## Agent control through MCP
+
+See [the attempt lifecycle MCP guide](mcp/README.md) for launch, save, load, and
+safe close tools, setup, and validation.
