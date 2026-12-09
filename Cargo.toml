@@ -29,8 +29,8 @@ futures = "0.3.31"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.3"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAlert", "NSButton", "NSApplication", "NSRunningApplication", "NSSavePanel", "NSView", "NSWindow"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFUserNotification", "CFDate", "CFURL"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSSavePanel", "NSView", "NSWindow"] }
 
 [build-dependencies]
 embed-resource = "3.0.1"

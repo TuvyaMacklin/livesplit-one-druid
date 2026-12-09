@@ -1090,14 +1090,15 @@ impl<T: Widget<MainState>> WithMenu<T> {
             #[cfg(target_os = "macos")]
             {
                 match attempt_close_dialog() {
-                    CloseChoice::Save => {
+                    Ok(CloseChoice::Save) => {
                         self.close_after_attempt_save = true;
                         self.save_attempt(ctx, data, false);
                     }
-                    CloseChoice::Discard => {
+                    Ok(CloseChoice::Discard) => {
                         self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
                     }
-                    CloseChoice::Cancel => {}
+                    Ok(CloseChoice::Cancel) => {}
+                    Err(error) => or_show_error(Err(error)),
                 }
             }
             #[cfg(not(target_os = "macos"))]
@@ -1650,39 +1651,48 @@ pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
 }
 
 #[cfg(target_os = "macos")]
-fn attempt_close_dialog() -> CloseChoice {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{
-        NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSAlertThirdButtonReturn,
-        NSWindowCollectionBehavior,
+fn attempt_close_dialog() -> anyhow::Result<CloseChoice> {
+    use objc2_core_foundation::{
+        kCFUserNotificationAlternateResponse, kCFUserNotificationCancelResponse,
+        kCFUserNotificationCautionAlertLevel, kCFUserNotificationDefaultResponse, CFString,
+        CFUserNotification,
     };
-    use objc2_foundation::NSString;
 
-    let alert = NSAlert::new(MainThreadMarker::new().expect("Close runs on the main thread"));
-    alert.setAlertStyle(NSAlertStyle::Warning);
-    alert.setMessageText(&NSString::from_str("Save Attempt?"));
-    alert.setInformativeText(&NSString::from_str(
+    let title = CFString::from_static_str("Save Attempt?");
+    let message = CFString::from_static_str(
         "Your attempt has been updated but not yet saved. Do you want to save your attempt before quitting? Your attempt is paused.",
-    ));
-    for title in ["Save", "Cancel", "Don't Save"] {
-        alert.addButtonWithTitle(&NSString::from_str(title));
-    }
-    let window = alert.window();
-    window.setLevel(objc2_app_kit::NSFloatingWindowLevel + 1);
-    window.setCollectionBehavior(
-        window.collectionBehavior()
-            | NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::CanJoinAllApplications,
     );
-    let response = alert.runModal();
-    if response == NSAlertFirstButtonReturn {
+    let save = CFString::from_static_str("Save");
+    let discard = CFString::from_static_str("Don't Save");
+    let cancel = CFString::from_static_str("Cancel");
+    let mut response = kCFUserNotificationCancelResponse;
+    // Use the layout warning's backend; NSAlert::runModal re-enters Druid while its state is borrowed.
+    let result = unsafe {
+        CFUserNotification::display_alert(
+            0.0,
+            kCFUserNotificationCautionAlertLevel,
+            None,
+            None,
+            None,
+            Some(&title),
+            Some(&message),
+            Some(&save),
+            Some(&discard),
+            Some(&cancel),
+            &mut response,
+        )
+    };
+    anyhow::ensure!(
+        result == 0,
+        "Could not show the save warning (macOS error {result})"
+    );
+    Ok(if response == kCFUserNotificationDefaultResponse {
         CloseChoice::Save
-    } else if response == NSAlertThirdButtonReturn {
+    } else if response == kCFUserNotificationAlternateResponse {
         CloseChoice::Discard
     } else {
         CloseChoice::Cancel
-    }
+    })
 }
 
 fn message_dialog_confirm(_title: &str, _text: &str) -> native_dialog::Result<bool> {

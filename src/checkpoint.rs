@@ -314,6 +314,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn loaded_attempt_with_an_undone_split_needs_saving() {
+        let dir = test_dir("undo-after-load");
+        let path = dir.join("attempt.lsattempt");
+        let mut original = state();
+        original.timer.write().unwrap().start().unwrap();
+        original.timer.write().unwrap().split().unwrap();
+        save(&mut original, &path).unwrap();
+        let mut restored = state();
+        load(&mut restored, &path).unwrap();
+        assert!(!has_unsaved_changes(&restored).unwrap());
+        restored.timer.write().unwrap().undo_split().unwrap();
+        assert_eq!(
+            restored.timer.read().unwrap().current_split_index(),
+            Some(0)
+        );
+        assert!(has_unsaved_changes(&restored).unwrap());
+        save(&mut restored, &path).unwrap();
+        assert!(!has_unsaved_changes(&restored).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn closing_prompts_only_for_unsaved_attempt_changes() {
         let dir = test_dir("unsaved-changes");
         let path = dir.join("saved.lsattempt");
