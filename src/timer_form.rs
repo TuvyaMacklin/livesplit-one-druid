@@ -494,7 +494,11 @@ impl<T: Widget<MainState>> Widget<MainState> for WithMenu<T> {
                     ctx.set_handled();
                 } else if command.is(crate::server::CLOSE) {
                     match crate::server::ensure_can_close(data) {
-                        Ok(()) => self.intent = Intent::EXIT,
+                        Ok(()) => {
+                            self.intent = Intent::EXIT;
+                            #[cfg(target_os = "macos")]
+                            wake_native_event_loop();
+                        }
                         Err(error) => log::warn!("MCP close refused: {error:#}"),
                     }
                     ctx.set_handled();
@@ -1664,6 +1668,21 @@ pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
         return;
     }
     launcher.launch(state).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn wake_native_event_loop() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+
+    // MCP arrives through an idle callback; AppKit needs a queued event to finish stop().
+    if let Some(event) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined, Default::default(), NSEventModifierFlags::empty(),
+        0.0, 0, None, 0, 0, 0,
+    ) {
+        NSApplication::sharedApplication(MainThreadMarker::new().expect("Close runs on the main thread"))
+            .postEvent_atStart(&event, true);
+    }
 }
 
 #[cfg(target_os = "macos")]
