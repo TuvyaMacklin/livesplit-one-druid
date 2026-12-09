@@ -117,8 +117,11 @@ control when ready. Autosplitter updates stay suspended until then; dynamically
 generated autosplitter settings controls may become available after resuming.
 Close the splits, layout, and autosplitter settings editors before saving/loading.
 
-Closing an unfinished attempt asks **Save / Don't Save / Cancel** and pauses the
-timer while you decide. Cancel keeps the timer open and paused. Failed or
+Closing an unfinished attempt pauses it and asks **Save / Don't Save / Cancel**
+only when its saved state has changed. A freshly saved or loaded attempt closes
+without this prompt if it stays unchanged; unsaved layout changes still prompt
+separately. On macOS, the attempt warning uses a native dialog like the layout
+warning. Cancel keeps the timer open and paused. Failed or
 cancelled checkpoint saves cannot complete a pending quit. Normal `.lss` saves
 remain separate from attempt documents.
 

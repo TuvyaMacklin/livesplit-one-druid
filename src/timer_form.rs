@@ -1076,38 +1076,67 @@ impl<T: Widget<MainState>> WithMenu<T> {
                 or_show_error(Err(error));
                 return;
             }
-            use druid::widget::{Button, Label};
-            let main = ctx.window_id();
-            let mut buttons = Flex::row();
-            for (label, choice) in [
-                ("Don't Save", CloseChoice::Discard),
-                ("Cancel", CloseChoice::Cancel),
-                ("Save", CloseChoice::Save),
-            ] {
-                buttons.add_child(
-                    Button::new(label)
-                        .on_click(move |ctx, _: &mut MainState, _| {
-                            ctx.submit_command(commands::CLOSE_WINDOW);
-                            ctx.submit_command(ATTEMPT_CLOSE_CHOICE.with(choice).to(main));
-                        })
-                        .padding(5.0),
-                );
+            match crate::checkpoint::has_unsaved_changes(data) {
+                Ok(false) => {
+                    self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
+                    return;
+                }
+                Ok(true) => {}
+                Err(error) => {
+                    or_show_error(Err(error));
+                    return;
+                }
             }
-            let dialog = WindowDesc::new(
-                Flex::column()
-                    .with_child(
-                        Label::new("Save this unfinished attempt before quitting?").padding(10.0),
-                    )
-                    .with_child(Label::new("Your attempt is paused.").padding(5.0))
-                    .with_child(buttons)
-                    .padding(10.0),
-            )
-            .title("Save Attempt?")
-            .window_size((460.0, 160.0))
-            .resizable(false)
-            .set_level(WindowLevel::Modal(ctx.window().clone()));
-            data.attempt_close_prompt = Some(dialog.id);
-            ctx.new_window(dialog);
+            #[cfg(target_os = "macos")]
+            {
+                match attempt_close_dialog() {
+                    Ok(CloseChoice::Save) => {
+                        self.close_after_attempt_save = true;
+                        self.save_attempt(ctx, data, false);
+                    }
+                    Ok(CloseChoice::Discard) => {
+                        self.intent = Intent::MAYBE_SAVE_LAYOUT.with(Intent::EXIT);
+                    }
+                    Ok(CloseChoice::Cancel) => {}
+                    Err(error) => or_show_error(Err(error)),
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                use druid::widget::{Button, Label};
+                let main = ctx.window_id();
+                let mut buttons = Flex::row();
+                for (label, choice) in [
+                    ("Don't Save", CloseChoice::Discard),
+                    ("Cancel", CloseChoice::Cancel),
+                    ("Save", CloseChoice::Save),
+                ] {
+                    buttons.add_child(
+                        Button::new(label)
+                            .on_click(move |ctx, _: &mut MainState, _| {
+                                ctx.submit_command(commands::CLOSE_WINDOW);
+                                ctx.submit_command(ATTEMPT_CLOSE_CHOICE.with(choice).to(main));
+                            })
+                            .padding(5.0),
+                    );
+                }
+                let dialog = WindowDesc::new(
+                    Flex::column()
+                        .with_child(
+                            Label::new("Save this unfinished attempt before quitting?")
+                                .padding(10.0),
+                        )
+                        .with_child(Label::new("Your attempt is paused.").padding(5.0))
+                        .with_child(buttons)
+                        .padding(10.0),
+                )
+                .title("Save Attempt?")
+                .window_size((460.0, 160.0))
+                .resizable(false)
+                .set_level(WindowLevel::Modal(ctx.window().clone()));
+                data.attempt_close_prompt = Some(dialog.id);
+                ctx.new_window(dialog);
+            }
         } else {
             self.intent = Intent::RESET
                 .with(Intent::MAYBE_SAVE_SPLITS)
@@ -1619,6 +1648,51 @@ pub fn launch(mut state: MainState, window: WindowDesc<MainState>) {
         .delegate(WindowManagement)
         .launch(state)
         .unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn attempt_close_dialog() -> anyhow::Result<CloseChoice> {
+    use objc2_core_foundation::{
+        kCFUserNotificationAlternateResponse, kCFUserNotificationCancelResponse,
+        kCFUserNotificationCautionAlertLevel, kCFUserNotificationDefaultResponse, CFString,
+        CFUserNotification,
+    };
+
+    let title = CFString::from_static_str("Save Attempt?");
+    let message = CFString::from_static_str(
+        "Your attempt has been updated but not yet saved. Do you want to save your attempt before quitting? Your attempt is paused.",
+    );
+    let save = CFString::from_static_str("Save");
+    let discard = CFString::from_static_str("Don't Save");
+    let cancel = CFString::from_static_str("Cancel");
+    let mut response = kCFUserNotificationCancelResponse;
+    // Use the layout warning's backend; NSAlert::runModal re-enters Druid while its state is borrowed.
+    let result = unsafe {
+        CFUserNotification::display_alert(
+            0.0,
+            kCFUserNotificationCautionAlertLevel,
+            None,
+            None,
+            None,
+            Some(&title),
+            Some(&message),
+            Some(&save),
+            Some(&discard),
+            Some(&cancel),
+            &mut response,
+        )
+    };
+    anyhow::ensure!(
+        result == 0,
+        "Could not show the save warning (macOS error {result})"
+    );
+    Ok(if response == kCFUserNotificationDefaultResponse {
+        CloseChoice::Save
+    } else if response == kCFUserNotificationAlternateResponse {
+        CloseChoice::Discard
+    } else {
+        CloseChoice::Cancel
+    })
 }
 
 fn message_dialog_confirm(_title: &str, _text: &str) -> native_dialog::Result<bool> {

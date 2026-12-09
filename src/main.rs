@@ -86,6 +86,8 @@ pub struct MainState {
     #[data(ignore)]
     attempt_path: Option<std::path::PathBuf>,
     #[data(ignore)]
+    saved_attempt: Option<Rc<serde_json::Value>>,
+    #[data(ignore)]
     attempt_close_prompt: Option<WindowId>,
     #[data(ignore)]
     timer_window: Option<WindowId>,
@@ -159,6 +161,7 @@ impl MainState {
             ))),
             mouse_pass_through: false,
             attempt_path: None,
+            saved_attempt: None,
             attempt_close_prompt: None,
             timer_window: None,
             quit_approved: false,
